@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>ByTİptv — Ultra Hızlı Zapping & Akıllı TV</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    body { background: #090d16; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; margin: 0; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+    .tv-focusable:focus, .tv-focused {
+      outline: 3px solid #38bdf8 !important;
+      outline-offset: 2px;
+      box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.28) !important;
+      transform: scale(1.015);
+      transition: transform 0.1s ease, box-shadow 0.1s ease;
+    }
+    .zap-osd { transition: opacity 0.18s ease, transform 0.18s ease; }
+    video { background: #000; }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col">
+
+  <!-- Üst Menü -->
+  <header class="h-14 bg-slate-950/95 border-b border-slate-800 px-3 flex items-center justify-between gap-2 shrink-0 z-30">
+    <div class="flex items-center gap-2.5">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center font-black text-white shadow-lg shadow-sky-500/20">
+        BT
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-base tracking-tight text-white">ByTİptv</span>
+          <span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">TURBO ZAP</span>
+        </div>
+        <p class="text-[11px] text-slate-400 hidden sm:block">Ön Bellekli Hızlı Kanal Geçişi & Akıllı TV</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <select id="profileSelect" onchange="switchProfile(this.value)" tabindex="0"
+        class="tv-focusable bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded-lg px-2.5 py-2 max-w-[160px] sm:max-w-[220px]">
+      </select>
+      <button onclick="openModal()" tabindex="0"
+        class="tv-focusable bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow">
+        <span>+ Portal / M3U</span>
+      </button>
+      <button onclick="toggleSidebar()" id="btnToggleList" tabindex="0"
+        class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-3 py-2 rounded-lg">
+        Liste
+      </button>
+    </div>
+  </header>
+
+  <!-- Ana Gövde -->
+  <div class="flex-1 flex overflow-hidden relative">
+
+    <!-- Sol Kanal Listesi -->
+    <aside id="sidebar" class="w-80 max-w-[85vw] bg-slate-900/95 border-r border-slate-800 flex flex-col shrink-0 z-20 transition-all duration-200">
+      <!-- İçerik Türü Sekmeleri -->
+      <div class="grid grid-cols-3 gap-1 p-2 bg-slate-950/60 border-b border-slate-800">
+        <button onclick="setMediaTab('live')" id="tab-live" tabindex="0" class="tv-focusable py-1.5 rounded-md text-xs font-semibold bg-sky-600 text-white">Canlı TV</button>
+        <button onclick="setMediaTab('vod')" id="tab-vod" tabindex="0" class="tv-focusable py-1.5 rounded-md text-xs font-semibold text-slate-400 hover:text-white">Filmler</button>
+        <button onclick="setMediaTab('series')" id="tab-series" tabindex="0" class="tv-focusable py-1.5 rounded-md text-xs font-semibold text-slate-400 hover:text-white">Diziler</button>
+      </div>
+
+      <!-- Arama & Hızlı Filtre -->
+      <div class="p-2 space-y-2 border-b border-slate-800">
+        <input id="searchInput" type="text" oninput="renderChannelList()" placeholder="Kanal adı veya numara ara..." tabindex="0"
+          class="tv-focusable w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 outline-none" />
+        <div class="flex gap-1 overflow-x-auto pb-1" id="categoryBar"></div>
+      </div>
+
+      <!-- Kanal Listesi -->
+      <div id="channelList" class="flex-1 overflow-y-auto p-1.5 space-y-1"></div>
+    </aside>
+
+    <!-- Sağ Oynatıcı Alanı -->
+    <main id="playerContainer" class="flex-1 bg-black relative flex flex-col overflow-hidden select-none">
+
+      <!-- Video Sahnesi (Çift Buffer Turbo Zapping + Multi-View) -->
+      <div id="videoStage" class="flex-1 relative w-full h-full bg-black overflow-hidden">
+        <!-- Ana Oynatıcı Slot 0 -->
+        <div id="slot-0" onclick="selectSlot(0)" class="relative w-full h-full overflow-hidden">
+          <video id="video-0" playsinline autoplay class="w-full h-full object-contain"></video>
+          <!-- Arka Plan Ön-Yükleme (Preload) Buffer Videosu -->
+          <video id="preload-video" playsinline muted preload="auto" class="hidden"></video>
+        </div>
+        <!-- Ek Multi-View Slotları -->
+        <div id="slot-1" onclick="selectSlot(1)" class="hidden relative w-full h-full overflow-hidden border border-slate-800">
+          <video id="video-1" playsinline class="w-full h-full object-contain"></video>
+        </div>
+        <div id="slot-2" onclick="selectSlot(2)" class="hidden relative w-full h-full overflow-hidden border border-slate-800">
+          <video id="video-2" playsinline class="w-full h-full object-contain"></video>
+        </div>
+        <div id="slot-3" onclick="selectSlot(3)" class="hidden relative w-full h-full overflow-hidden border border-slate-800">
+          <video id="video-3" playsinline class="w-full h-full object-contain"></video>
+        </div>
+
+        <!-- Dokunmatik Hareket Katmanı -->
+        <div id="touchLayer" class="absolute inset-0 z-10"></div>
+
+        <!-- Hızlı Zapping OSD Banner (Kanal Değişince Anında Görünür) -->
+        <div id="zapBanner" class="zap-osd opacity-0 pointer-events-none absolute top-4 left-4 right-4 sm:right-auto sm:min-w-[340px] bg-slate-950/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-3.5 shadow-2xl z-20 flex items-center gap-3.5">
+          <div id="zapNumber" class="w-12 h-12 rounded-xl bg-sky-600 text-white font-black text-xl flex items-center justify-center shrink-0">1</div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+              <span id="zapTitle" class="font-bold text-white text-base truncate">Kanal Yükleniyor...</span>
+              <span id="zapSpeedBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold shrink-0">⚡ 0.1s</span>
+            </div>
+            <div class="flex items-center gap-2 mt-1 text-xs text-slate-400">
+              <span id="zapCategory" class="truncate">Genel</span>
+              <span>•</span>
+              <span id="zapRes" class="text-sky-400 font-semibold">HD</span>
+              <span id="zapNextHint" class="text-slate-500 truncate hidden sm:inline"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sağ Üst Rakam Tuşlama OSD -->
+        <div id="numPadOsd" class="hidden absolute top-4 right-4 bg-emerald-600/95 text-white font-black text-3xl px-5 py-2.5 rounded-2xl shadow-2xl z-30 tracking-widest">
+          12
+        </div>
+
+        <!-- Orta Parlaklık / Ses Dokunmatik OSD -->
+        <div id="gestureOsd" class="hidden absolute inset-0 m-auto w-44 h-28 bg-slate-950/90 border border-slate-700 rounded-2xl flex flex-col items-center justify-center gap-2 z-30 pointer-events-none">
+          <span id="gestureIcon" class="text-2xl">☀️</span>
+          <span id="gestureLabel" class="text-sm font-bold text-white">Parlaklık %100</span>
+          <div class="w-28 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="gestureBar" class="h-full bg-sky-400 w-full"></div>
+          </div>
+        </div>
+
+        <!-- Sanal TV Kumanda Paneli -->
+        <div id="virtualRemote" class="hidden absolute bottom-20 right-4 w-64 bg-slate-950/95 border border-slate-700 rounded-3xl p-4 shadow-2xl z-30">
+          <div class="flex items-center justify-between mb-3">
+            <span class="text-xs font-bold text-sky-400">ByTİptv Sanal Kumanda</span>
+            <button onclick="toggleVirtualRemote()" class="text-slate-400 hover:text-white text-sm px-2">✕</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 mb-3">
+            <button onclick="pressDigit('1')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">1</button>
+            <button onclick="pressDigit('2')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">2</button>
+            <button onclick="pressDigit('3')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">3</button>
+            <button onclick="pressDigit('4')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">4</button>
+            <button onclick="pressDigit('5')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">5</button>
+            <button onclick="pressDigit('6')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">6</button>
+            <button onclick="pressDigit('7')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">7</button>
+            <button onclick="pressDigit('8')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">8</button>
+            <button onclick="pressDigit('9')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">9</button>
+            <button onclick="toggleFavoriteCurrent()" class="bg-rose-900/60 hover:bg-rose-800 py-2.5 rounded-xl text-xs font-bold text-rose-200">★ Fav</button>
+            <button onclick="pressDigit('0')" class="bg-slate-800 hover:bg-slate-700 py-2.5 rounded-xl font-bold text-sm">0</button>
+            <button onclick="previousChannelHistory()" class="bg-amber-900/60 hover:bg-amber-800 py-2.5 rounded-xl text-xs font-bold text-amber-200">↺ Geri</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="zapChannel(-1)" class="bg-sky-700 hover:bg-sky-600 py-3 rounded-xl font-bold text-sm">CH -</button>
+            <button onclick="zapChannel(1)" class="bg-sky-700 hover:bg-sky-600 py-3 rounded-xl font-bold text-sm">CH +</button>
+          </div>
+        </div>
+
+        <!-- Görüntü Ayarları Paneli -->
+        <div id="pictureMenu" class="hidden absolute bottom-20 left-4 w-72 bg-slate-950/95 border border-slate-700 rounded-2xl p-4 shadow-2xl z-30 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-white">Görüntü & Hız Ayarları</span>
+            <button onclick="togglePictureMenu()" class="text-slate-400 text-sm">✕</button>
+          </div>
+          <div class="grid grid-cols-4 gap-1">
+            <button onclick="applyPicturePreset('normal')" class="bg-slate-800 hover:bg-sky-600 py-1.5 rounded text-[11px] font-semibold">Normal</button>
+            <button onclick="applyPicturePreset('sport')" class="bg-slate-800 hover:bg-sky-600 py-1.5 rounded text-[11px] font-semibold">Spor</button>
+            <button onclick="applyPicturePreset('cinema')" class="bg-slate-800 hover:bg-sky-600 py-1.5 rounded text-[11px] font-semibold">Sinema</button>
+            <button onclick="applyPicturePreset('night')" class="bg-slate-800 hover:bg-sky-600 py-1.5 rounded text-[11px] font-semibold">Gece</button>
+          </div>
+          <div class="space-y-2 text-xs">
+            <label class="flex justify-between"><span>Parlaklık</span><span id="valBright">100%</span></label>
+            <input id="rngBright" type="range" min="40" max="160" value="100" oninput="updateVideoFilters()" class="w-full accent-sky-500" />
+            <label class="flex justify-between"><span>Kontrast</span><span id="valContrast">100%</span></label>
+            <input id="rngContrast" type="range" min="50" max="160" value="100" oninput="updateVideoFilters()" class="w-full accent-sky-500" />
+            <label class="flex justify-between"><span>Doygunluk</span><span id="valSat">100%</span></label>
+            <input id="rngSat" type="range" min="0" max="180" value="100" oninput="updateVideoFilters()" class="w-full accent-sky-500" />
+          </div>
+          <div class="pt-2 border-t border-slate-800 flex items-center justify-between text-xs">
+            <span>Düşük Gecikme (Turbo Zap)</span>
+            <input id="chkLowLatency" type="checkbox" checked onchange="toggleLowLatency(this.checked)" class="accent-sky-500 w-4 h-4" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Alt Dokunmatik & Kumanda Kontrol Barı -->
+      <div id="bottomControls" class="h-16 bg-slate-950/95 border-t border-slate-800 px-3 flex items-center justify-between gap-2 shrink-0 z-20">
+        <div class="flex items-center gap-1.5">
+          <button onclick="zapChannel(-1)" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-sky-600 text-white font-bold px-3.5 py-2.5 rounded-xl text-xs sm:text-sm">
+            ◀ CH-
+          </button>
+          <button onclick="zapChannel(1)" tabindex="0" class="tv-focusable bg-sky-600 hover:bg-sky-500 text-white font-bold px-3.5 py-2.5 rounded-xl text-xs sm:text-sm">
+            CH+ ▶
+          </button>
+          <button onclick="togglePlayPause()" id="btnPlayPause" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-white px-3 py-2.5 rounded-xl text-xs font-semibold">
+            ❚❚
+          </button>
+          <button onclick="toggleMute()" id="btnMute" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-white px-3 py-2.5 rounded-xl text-xs font-semibold">
+            🔊
+          </button>
+        </div>
+
+        <div class="hidden md:flex items-center gap-2 text-[11px] text-slate-400">
+          <span class="px-2 py-0.5 rounded bg-red-500/20 text-red-300">Kırmızı: Fav</span>
+          <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Yeşil: Görüntü</span>
+          <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Sarı: Oran</span>
+          <span class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300">Mavi: Liste</span>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button onclick="cycleMultiView()" id="btnMultiView" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-2.5 rounded-xl text-xs font-semibold">
+            1x1
+          </button>
+          <button onclick="cycleAspectRatio()" id="btnAspect" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-2.5 rounded-xl text-xs font-semibold">
+            Sığdır
+          </button>
+          <button onclick="takeSnapshot()" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-2.5 rounded-xl text-xs font-semibold" title="Ekran Görüntüsü">
+            📷
+          </button>
+          <button onclick="togglePictureMenu()" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-2.5 rounded-xl text-xs font-semibold">
+            ☀️
+          </button>
+          <button onclick="toggleVirtualRemote()" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-2.5 rounded-xl text-xs font-semibold">
+            📱 Kumanda
+          </button>
+          <button onclick="toggleFullscreen()" tabindex="0" class="tv-focusable bg-slate-800 hover:bg-slate-700 text-white px-3 py-2.5 rounded-xl text-xs font-semibold">
+            ⛶
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Portal & M3U Ekleme Penceresi -->
+  <div id="sourceModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold text-lg text-white">ByTİptv — Portal veya M3U Ekle</h2>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-lg">✕</button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 bg-slate-950 p-1 rounded-xl">
+        <button onclick="switchModalTab('xtream')" id="mTabXtream" class="py-2 rounded-lg text-xs font-bold bg-sky-600 text-white">Portal / Xtream</button>
+        <button onclick="switchModalTab('m3u')" id="mTabM3u" class="py-2 rounded-lg text-xs font-bold text-slate-400">M3U Link / Dosya</button>
+      </div>
+
+      <div id="paneXtream" class="space-y-3">
+        <input id="inpProfileName" type="text" placeholder="Profil Adı (Örn: Ev TV Portal)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+        <input id="inpPortalUrl" type="text" placeholder="Portal URL (Örn: http://sunucu.com:8080)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+        <input id="inpPortalUser" type="text" placeholder="Kullanıcı Adı" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+        <input id="inpPortalPass" type="password" placeholder="Şifre" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+        <button onclick="connectXtream()" id="btnConnectXtream" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-3 rounded-xl text-sm">
+          Portala Bağlan ve Kaydet
+        </button>
+      </div>
+
+      <div id="paneM3u" class="hidden space-y-3">
+        <input id="inpM3uName" type="text" placeholder="Liste Adı (Örn: Ulusal Kanallar)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+        <input id="inpM3uUrl" type="text" placeholder="M3U / M3U8 Bağlantı Adresi" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+        <label class="block w-full text-center bg-slate-800 hover:bg-slate-700 border border-dashed border-slate-600 rounded-xl py-3 text-xs text-slate-300 cursor-pointer">
+          📁 Cihazdan .m3u / .m3u8 Dosyası Seç
+          <input type="file" accept=".m3u,.m3u8,.txt" onchange="loadM3uFile(event)" class="hidden" />
+        </label>
+        <button onclick="connectM3uUrl()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 rounded-xl text-sm">
+          M3U Listesini Yükle
+        </button>
+      </div>
+      <p id="modalStatus" class="text-xs text-amber-400 hidden"></p>
+    </div>
+  </div>
+
+<script>
+const DEFAULT_CHANNELS = [
+  { id: 'c1', num: 1, name: 'TRT 1 HD (Test Akışı)', group: 'Ulusal', type: 'live', url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
+  { id: 'c2', num: 2, name: 'TRT Haber HD (Test)', group: 'Haber', type: 'live', url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8' },
+  { id: 'c3', num: 3, name: 'TRT Spor HD (Test)', group: 'Spor', type: 'live', url: 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8' },
+  { id: 'c4', num: 4, name: 'Belgesel 4K HDR (Test)', group: 'Belgesel', type: 'live', url: 'https://moctobpltc-i.akamaihd.net/hls/live/571329/eight/playlist.m3u8' },
+  { id: 'c5', num: 5, name: 'Sinema TV (Sintel)', group: 'Sinema', type: 'vod', url: 'https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8' },
+  { id: 'c6', num: 6, name: 'Bilim Kurgu (Tears of Steel)', group: 'Sinema', type: 'vod', url: 'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8' }
+];
+
+let state = {
+  profiles: JSON.parse(localStorage.getItem('bytiptv_profiles') || '[]'),
+  activeProfileId: localStorage.getItem('bytiptv_active_profile') || 'default',
+  channels: [],
+  favorites: JSON.parse(localStorage.getItem('bytiptv_favs') || '[]'),
+  recent: JSON.parse(localStorage.getItem('bytiptv_recent') || '[]'),
+  mediaTab: 'live',
+  selectedCategory: 'Tümü',
+  currentIndex: 0,
+  previousIndex: 0,
+  multiView: 1,
+  activeSlot: 0,
+  aspectMode: 0,
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  lowLatency: true,
+  hlsInstances: [null, null, null, null],
+  preloadHls: null,
+  preloadedUrl: null,
+  numBuffer: '',
+  numTimer: null,
+  zapTimer: null
+};
+
+// Ultra Hızlı Zapping HLS Yapılandırması (Düşük Tampon, Anında Başlatma)
+function getTurboHlsConfig() {
+  return {
+    enableWorker: true,
+    lowLatencyMode: state.lowLatency,
+    backBufferLength: 10,
+    maxBufferLength: 8,
+    maxMaxBufferLength: 16,
+    maxBufferSize: 15 * 1000 * 1000,
+    liveSyncDurationCount: 2,
+    liveMaxLatencyDurationCount: 4,
+    startFragPrefetch: true,
+    testBandwidth: false,
+    fragLoadingTimeOut: 6000,
+    manifestLoadingTimeOut: 5000,
+    levelLoadingTimeOut: 5000,
+    fragLoadingMaxRetry: 2
+  };
+}
+
+function init() {
+  if (!state.profiles.length) {
+    state.profiles = [{ id: 'default', name: 'Hazır Hızlı Liste', type: 'builtin', channels: DEFAULT_CHANNELS }];
+    saveProfiles();
+  }
+  renderProfileSelect();
+  loadActiveProfile();
+  setupTouchGestures();
+  setupTvRemoteKeys();
+}
+
+function saveProfiles() {
+  localStorage.setItem('bytiptv_profiles', JSON.stringify(state.profiles));
+  localStorage.setItem('bytiptv_active_profile', state.activeProfileId);
+}
+
+function renderProfileSelect() {
+  const sel = document.getElementById('profileSelect');
+  sel.innerHTML = state.profiles.map(p =>
+    `<option value="${p.id}" ${p.id === state.activeProfileId ? 'selected' : ''}>${p.name}</option>`
+  ).join('');
+}
+
+function switchProfile(id) {
+  state.activeProfileId = id;
+  saveProfiles();
+  loadActiveProfile();
+}
+
+function loadActiveProfile() {
+  const prof = state.profiles.find(p => p.id === state.activeProfileId) || state.profiles[0];
+  state.channels = prof.channels || DEFAULT_CHANNELS;
+  state.selectedCategory = 'Tümü';
+  renderCategories();
+  renderChannelList();
+  if (state.channels.length > 0) {
+    playChannelByIndex(0, true);
+  }
+}
+
+function setMediaTab(tab) {
+  state.mediaTab = tab;
+  ['live', 'vod', 'series'].forEach(t => {
+    const el = document.getElementById('tab-' + t);
+    el.className = t === tab
+      ? 'tv-focusable py-1.5 rounded-md text-xs font-semibold bg-sky-600 text-white'
+      : 'tv-focusable py-1.5 rounded-md text-xs font-semibold text-slate-400 hover:text-white';
+  });
+  state.selectedCategory = 'Tümü';
+  renderCategories();
+  renderChannelList();
+}
+
+function renderCategories() {
+  const filteredByType = state.channels.filter(c => (c.type || 'live') === state.mediaTab);
+  const cats = ['Tümü', '★ Favoriler', '↺ Son', ...new Set(filteredByType.map(c => c.group || 'Genel'))];
+  const bar = document.getElementById('categoryBar');
+  bar.innerHTML = cats.map(cat => `
+    <button onclick="selectCategory('${cat.replace(/'/g, "\'")}')" tabindex="0"
+      class="tv-focusable px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ${state.selectedCategory === cat ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
+      ${cat}
+    </button>
+  `).join('');
+}
+
+function selectCategory(cat) {
+  state.selectedCategory = cat;
+  renderCategories();
+  renderChannelList();
+}
+
+function getVisibleChannels() {
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  return state.channels.filter(c => {
+    if ((c.type || 'live') !== state.mediaTab) return false;
+    if (state.selectedCategory === '★ Favoriler' && !state.favorites.includes(c.id)) return false;
+    if (state.selectedCategory === '↺ Son' && !state.recent.includes(c.id)) return false;
+    if (!['Tümü', '★ Favoriler', '↺ Son'].includes(state.selectedCategory) && (c.group || 'Genel') !== state.selectedCategory) return false;
+    if (q && !c.name.toLowerCase().includes(q) && String(c.num).indexOf(q) === -1) return false;
+    return true;
+  });
+}
+
+function renderChannelList() {
+  const list = document.getElementById('channelList');
+  const visible = getVisibleChannels();
+  if (!visible.length) {
+    list.innerHTML = `<div class="text-center text-xs text-slate-500 py-8">Kanal bulunamadı.</div>`;
+    return;
+  }
+  list.innerHTML = visible.map(ch => {
+    const globalIdx = state.channels.findIndex(x => x.id === ch.id);
+    const active = globalIdx === state.currentIndex;
+    const isFav = state.favorites.includes(ch.id);
+    return `
+      <div onclick="playChannelByIndex(${globalIdx})" tabindex="0" data-idx="${globalIdx}"
+        class="tv-focusable flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl cursor-pointer transition ${active ? 'bg-sky-600/25 border border-sky-500/60 text-white' : 'hover:bg-slate-800/80 text-slate-300 border border-transparent'}">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-7 h-7 rounded-lg ${active ? 'bg-sky-500 text-white' : 'bg-slate-800 text-slate-400'} text-xs font-bold flex items-center justify-center shrink-0">${ch.num}</span>
+          <div class="min-w-0">
+            <div class="text-xs font-semibold truncate">${ch.name}</div>
+            <div class="text-[10px] text-slate-500 truncate">${ch.group || 'Genel'}</div>
+          </div>
+        </div>
+        <button onclick="event.stopPropagation(); toggleFavorite('${ch.id}')" class="text-sm px-1.5 ${isFav ? 'text-amber-400' : 'text-slate-600 hover:text-slate-300'}">★</button>
+      </div>
+    `;
+  }).join('');
+}
+
+// Hızlı Kanal Geçiş Motoru (Zero-Delay Zapping + Arka Plan Ön-Yükleme)
+function playChannelByIndex(idx, instant = false) {
+  if (idx < 0 || idx >= state.channels.length) return;
+  const startTime = performance.now();
+  if (state.currentIndex !== idx) state.previousIndex = state.currentIndex;
+  state.currentIndex = idx;
+  const ch = state.channels[idx];
+
+  // Son izlenenlere ekle
+  state.recent = [ch.id, ...state.recent.filter(id => id !== ch.id)].slice(0, 20);
+  localStorage.setItem('bytiptv_recent', JSON.stringify(state.recent));
+
+  const slot = state.activeSlot;
+  const video = document.getElementById('video-' + slot);
+
+  // Önceki HLS örneğini anında temizle
+  if (state.hlsInstances[slot]) {
+    state.hlsInstances[slot].destroy();
+    state.hlsInstances[slot] = null;
+  }
+
+  let streamUrl = ch.url;
+  if (streamUrl.endsWith('.ts')) {
+    streamUrl = streamUrl.replace(/\.ts$/, '.m3u8');
+  }
+
+  if (Hls.isSupported() && (streamUrl.includes('.m3u8') || !streamUrl.endsWith('.mp4'))) {
+    const hls = new Hls(getTurboHlsConfig());
+    hls.loadSource(streamUrl);
+    hls.attachMedia(video);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      video.play().catch(() => {});
+      const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+      document.getElementById('zapSpeedBadge').textContent = `⚡ ${elapsed}s`;
+    });
+    hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+      const lvl = hls.levels[data.level];
+      if (lvl && lvl.height) {
+        document.getElementById('zapRes').textContent = lvl.height >= 1080 ? '1080p FHD' : lvl.height >= 720 ? '720p HD' : lvl.height + 'p';
+      }
+    });
+    state.hlsInstances[slot] = hls;
+  } else {
+    video.src = streamUrl;
+    video.play().catch(() => {});
+  }
+
+  showZapBanner(ch, idx);
+  renderChannelList();
+  preloadAdjacentChannel(idx);
+}
+
+// Bir Sonraki Kanalı Arka Planda Hazır Tut (Anında Zapping İçin)
+function preloadAdjacentChannel(idx) {
+  const nextIdx = (idx + 1) % state.channels.length;
+  const nextCh = state.channels[nextIdx];
+  if (!nextCh || nextCh.url === state.preloadedUrl) return;
+  state.preloadedUrl = nextCh.url;
+
+  if (state.preloadHls) {
+    state.preloadHls.destroy();
+    state.preloadHls = null;
+  }
+  const preVideo = document.getElementById('preload-video');
+  if (Hls.isSupported() && nextCh.url.includes('.m3u8')) {
+    const hls = new Hls({ ...getTurboHlsConfig(), autoStartLoad: true, maxBufferLength: 3 });
+    hls.loadSource(nextCh.url);
+    hls.attachMedia(preVideo);
+    state.preloadHls = hls;
+  }
+}
+
+function showZapBanner(ch, idx) {
+  const banner = document.getElementById('zapBanner');
+  const nextCh = state.channels[(idx + 1) % state.channels.length];
+  document.getElementById('zapNumber').textContent = ch.num;
+  document.getElementById('zapTitle').textContent = ch.name;
+  document.getElementById('zapCategory').textContent = ch.group || 'Genel';
+  document.getElementById('zapNextHint').textContent = nextCh ? `• Sonraki: ${nextCh.name}` : '';
+  banner.style.opacity = '1';
+  banner.style.transform = 'translateY(0)';
+  clearTimeout(state.zapTimer);
+  state.zapTimer = setTimeout(() => {
+    banner.style.opacity = '0';
+    banner.style.transform = 'translateY(-8px)';
+  }, 3200);
+}
+
+function zapChannel(delta) {
+  if (!state.channels.length) return;
+  const next = (state.currentIndex + delta + state.channels.length) % state.channels.length;
+  playChannelByIndex(next);
+}
+
+function previousChannelHistory() {
+  playChannelByIndex(state.previousIndex);
+}
+
+function pressDigit(d) {
+  state.numBuffer += d;
+  const osd = document.getElementById('numPadOsd');
+  osd.textContent = state.numBuffer;
+  osd.classList.remove('hidden');
+  clearTimeout(state.numTimer);
+  state.numTimer = setTimeout(() => {
+    const targetNum = parseInt(state.numBuffer, 10);
+    state.numBuffer = '';
+    osd.classList.add('hidden');
+    const foundIdx = state.channels.findIndex(c => c.num === targetNum);
+    if (foundIdx !== -1) playChannelByIndex(foundIdx);
+    else if (targetNum > 0 && targetNum <= state.channels.length) playChannelByIndex(targetNum - 1);
+  }, 950);
+}
+
+// Dokunmatik Kontroller (Sol: Parlaklık, Sağ: Ses, Yatay: Kanal Değiştir, Çift Dokunma: Tam Ekran)
+function setupTouchGestures() {
+  const layer = document.getElementById('touchLayer');
+  let startX = 0, startY = 0, startBright = 100, startVol = 1, mode = null, lastTap = 0;
+
+  layer.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    startX = t.clientX;
+    startY = t.clientY;
+    startBright = state.brightness;
+    const v = document.getElementById('video-' + state.activeSlot);
+    startVol = v.volume;
+    mode = null;
+
+    const now = Date.now();
+    if (now - lastTap < 280) {
+      toggleFullscreen();
+    }
+    lastTap = now;
+  }, { passive: true });
+
+  layer.addEventListener('touchmove', e => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - startX;
+    const dy = t.clientY - startY;
+    const rect = layer.getBoundingClientRect();
+
+    if (!mode && (Math.abs(dx) > 18 || Math.abs(dy) > 18)) {
+      if (Math.abs(dy) > Math.abs(dx)) {
+        mode = (startX - rect.left) < rect.width / 2 ? 'brightness' : 'volume';
+      } else {
+        mode = 'zap';
+      }
+    }
+
+    if (mode === 'brightness') {
+      const delta = Math.round((-dy / rect.height) * 120);
+      state.brightness = Math.min(160, Math.max(40, startBright + delta));
+      document.getElementById('rngBright').value = state.brightness;
+      updateVideoFilters();
+      showGestureOsd('☀️', `Parlaklık %${state.brightness}`, ((state.brightness - 40) / 120) * 100);
+    } else if (mode === 'volume') {
+      const v = document.getElementById('video-' + state.activeSlot);
+      const newVol = Math.min(1, Math.max(0, startVol + (-dy / rect.height) * 1.2));
+      v.volume = newVol;
+      v.muted = newVol === 0;
+      showGestureOsd('🔊', `Ses %${Math.round(newVol * 100)}`, newVol * 100);
+    }
+  }, { passive: true });
+
+  layer.addEventListener('touchend', e => {
+    if (mode === 'zap' && e.changedTouches.length === 1) {
+      const dx = e.changedTouches[0].clientX - startX;
+      if (dx < -45) zapChannel(1);
+      else if (dx > 45) zapChannel(-1);
+    }
+    setTimeout(() => document.getElementById('gestureOsd').classList.add('hidden'), 600);
+  });
+}
+
+function showGestureOsd(icon, label, pct) {
+  const osd = document.getElementById('gestureOsd');
+  document.getElementById('gestureIcon').textContent = icon;
+  document.getElementById('gestureLabel').textContent = label;
+  document.getElementById('gestureBar').style.width = `${Math.min(100, Math.max(0, pct))}%`;
+  osd.classList.remove('hidden');
+}
+
+// Vestel, LG, Samsung & Android TV Fiziksel Kumanda Desteği
+function setupTvRemoteKeys() {
+  window.addEventListener('keydown', e => {
+    if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+    const k = e.key;
+    const kc = e.keyCode;
+
+    // Rakam tuşları
+    if (k >= '0' && k <= '9') {
+      e.preventDefault();
+      pressDigit(k);
+      return;
+    }
+
+    // CH+ / CH- / PageUp / PageDown
+    if (k === 'ChannelUp' || k === 'PageUp' || kc === 427 || kc === 33) {
+      e.preventDefault();
+      zapChannel(1);
+      return;
+    }
+    if (k === 'ChannelDown' || k === 'PageDown' || kc === 428 || kc === 34) {
+      e.preventDefault();
+      zapChannel(-1);
+      return;
+    }
+
+    // Renkli TV Kumanda Tuşları (Kırmızı, Yeşil, Sarı, Mavi)
+    if (k === 'ColorF0Red' || kc === 403) { e.preventDefault(); toggleFavoriteCurrent(); return; }
+    if (k === 'ColorF1Green' || kc === 404) { e.preventDefault(); cyclePicturePreset(); return; }
+    if (k === 'ColorF2Yellow' || kc === 405) { e.preventDefault(); cycleAspectRatio(); return; }
+    if (k === 'ColorF3Blue' || kc === 406) { e.preventDefault(); toggleSidebar(); return; }
+
+    // Play / Pause
+    if (k === 'MediaPlayPause' || k === 'MediaPlay' || k === 'MediaPause' || kc === 415 || kc === 19 || kc === 179) {
+      e.preventDefault();
+      togglePlayPause();
+      return;
+    }
+
+    // Geri Tuşu (Vestel, LG 461, Samsung 10009, Backspace, Escape)
+    if (k === 'Escape' || k === 'Backspace' || k === 'XF86Back' || kc === 461 || kc === 10009 || kc === 27) {
+      if (!document.getElementById('sourceModal').classList.contains('hidden')) { closeModal(); return; }
+      if (!document.getElementById('virtualRemote').classList.contains('hidden')) { toggleVirtualRemote(); return; }
+      if (!document.getElementById('pictureMenu').classList.contains('hidden')) { togglePictureMenu(); return; }
+    }
+
+    // D-Pad Yön Tuşları
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) {
+      const focusables = Array.from(document.querySelectorAll('.tv-focusable')).filter(el => el.offsetParent !== null);
+      if (!focusables.length) return;
+      const idx = focusables.indexOf(document.activeElement);
+      if (idx === -1) {
+        e.preventDefault();
+        focusables[0].focus();
+      } else if (k === 'ArrowDown' || k === 'ArrowRight') {
+        e.preventDefault();
+        focusables[(idx + 1) % focusables.length].focus();
+      } else if (k === 'ArrowUp' || k === 'ArrowLeft') {
+        e.preventDefault();
+        focusables[(idx - 1 + focusables.length) % focusables.length].focus();
+      }
+    }
+  });
+}
+
+function togglePlayPause() {
+  const v = document.getElementById('video-' + state.activeSlot);
+  if (v.paused) { v.play(); document.getElementById('btnPlayPause').textContent = '❚❚'; }
+  else { v.pause(); document.getElementById('btnPlayPause').textContent = '▶'; }
+}
+
+function toggleMute() {
+  const v = document.getElementById('video-' + state.activeSlot);
+  v.muted = !v.muted;
+  document.getElementById('btnMute').textContent = v.muted ? '🔇' : '🔊';
+}
+
+function toggleSidebar() {
+  document.getElementById('sidebar').classList.toggle('hidden');
+}
+
+function toggleVirtualRemote() {
+  document.getElementById('virtualRemote').classList.toggle('hidden');
+}
+
+function togglePictureMenu() {
+  document.getElementById('pictureMenu').classList.toggle('hidden');
+}
+
+function toggleLowLatency(val) {
+  state.lowLatency = val;
+  playChannelByIndex(state.currentIndex);
+}
+
+function updateVideoFilters() {
+  state.brightness = Number(document.getElementById('rngBright').value);
+  state.contrast = Number(document.getElementById('rngContrast').value);
+  state.saturation = Number(document.getElementById('rngSat').value);
+  document.getElementById('valBright').textContent = state.brightness + '%';
+  document.getElementById('valContrast').textContent = state.contrast + '%';
+  document.getElementById('valSat').textContent = state.saturation + '%';
+  const filter = `brightness(${state.brightness}%) contrast(${state.contrast}%) saturate(${state.saturation}%)`;
+  for (let i = 0; i < 4; i++) {
+    document.getElementById('video-' + i).style.filter = filter;
+  }
+}
+
+let presetIdx = 0;
+function cyclePicturePreset() {
+  const list = ['normal', 'sport', 'cinema', 'night'];
+  presetIdx = (presetIdx + 1) % list.length;
+  applyPicturePreset(list[presetIdx]);
+}
+
+function applyPicturePreset(name) {
+  const presets = {
+    normal: [100, 100, 100],
+    sport: [112, 118, 125],
+    cinema: [95, 112, 95],
+    night: [75, 95, 90]
+  };
+  const [b, c, s] = presets[name] || [100, 100, 100];
+  document.getElementById('rngBright').value = b;
+  document.getElementById('rngContrast').value = c;
+  document.getElementById('rngSat').value = s;
+  updateVideoFilters();
+  showGestureOsd('🎨', `Mod: ${name.toUpperCase()}`, 100);
+  setTimeout(() => document.getElementById('gestureOsd').classList.add('hidden'), 900);
+}
+
+function cycleAspectRatio() {
+  const modes = ['object-contain', 'object-cover', 'object-fill'];
+  const labels = ['Sığdır', 'Doldur', '16:9 Tam'];
+  state.aspectMode = (state.aspectMode + 1) % modes.length;
+  for (let i = 0; i < 4; i++) {
+    const v = document.getElementById('video-' + i);
+    v.className = `w-full h-full ${modes[state.aspectMode]}`;
+  }
+  document.getElementById('btnAspect').textContent = labels[state.aspectMode];
+}
+
+function cycleMultiView() {
+  const stage = document.getElementById('videoStage');
+  state.multiView = state.multiView === 1 ? 2 : state.multiView === 2 ? 4 : 1;
+  document.getElementById('btnMultiView').textContent = state.multiView === 1 ? '1x1' : state.multiView + "'li";
+
+  if (state.multiView === 1) {
+    stage.className = 'flex-1 relative w-full h-full bg-black overflow-hidden';
+    [1, 2, 3].forEach(i => document.getElementById('slot-' + i).classList.add('hidden'));
+    state.activeSlot = 0;
+  } else if (state.multiView === 2) {
+    stage.className = 'flex-1 relative w-full h-full bg-black overflow-hidden grid grid-cols-2';
+    document.getElementById('slot-1').classList.remove('hidden');
+    [2, 3].forEach(i => document.getElementById('slot-' + i).classList.add('hidden'));
+  } else {
+    stage.className = 'flex-1 relative w-full h-full bg-black overflow-hidden grid grid-cols-2 grid-rows-2';
+    [1, 2, 3].forEach(i => document.getElementById('slot-' + i).classList.remove('hidden'));
+  }
+}
+
+function selectSlot(slot) {
+  state.activeSlot = slot;
+  for (let i = 0; i < 4; i++) {
+    const v = document.getElementById('video-' + i);
+    v.muted = i !== slot;
+    document.getElementById('slot-' + i).classList.toggle('ring-2', i === slot && state.multiView > 1);
+    document.getElementById('slot-' + i).classList.toggle('ring-sky-500', i === slot && state.multiView > 1);
+  }
+}
+
+function takeSnapshot() {
+  const v = document.getElementById('video-' + state.activeSlot);
+  if (!v.videoWidth) return;
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth;
+  c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const a = document.createElement('a');
+  a.download = `ByTIptv_${Date.now()}.png`;
+  a.href = c.toDataURL('image/png');
+  a.click();
+}
+
+function toggleFavorite(id) {
+  if (state.favorites.includes(id)) state.favorites = state.favorites.filter(x => x !== id);
+  else state.favorites.push(id);
+  localStorage.setItem('bytiptv_favs', JSON.stringify(state.favorites));
+  renderChannelList();
+}
+
+function toggleFavoriteCurrent() {
+  const ch = state.channels[state.currentIndex];
+  if (ch) toggleFavorite(ch.id);
+}
+
+function toggleFullscreen() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  else document.exitFullscreen().catch(() => {});
+}
+
+// Portal & M3U Yönetimi
+function openModal() { document.getElementById('sourceModal').classList.remove('hidden'); }
+function closeModal() { document.getElementById('sourceModal').classList.add('hidden'); }
+function switchModalTab(t) {
+  document.getElementById('paneXtream').classList.toggle('hidden', t !== 'xtream');
+  document.getElementById('paneM3u').classList.toggle('hidden', t !== 'm3u');
+  document.getElementById('mTabXtream').className = t === 'xtream' ? 'py-2 rounded-lg text-xs font-bold bg-sky-600 text-white' : 'py-2 rounded-lg text-xs font-bold text-slate-400';
+  document.getElementById('mTabM3u').className = t === 'm3u' ? 'py-2 rounded-lg text-xs font-bold bg-emerald-600 text-white' : 'py-2 rounded-lg text-xs font-bold text-slate-400';
+}
+
+function parseM3uText(text) {
+  const lines = text.split(/
+?
+/);
+  const result = [];
+  let meta = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF:')) {
+      const grpMatch = line.match(/group-title="([^"]*)"/i);
+      const nameParts = line.split(',');
+      meta = {
+        name: (nameParts[nameParts.length - 1] || 'Kanal').trim(),
+        group: grpMatch ? grpMatch[1] : 'Genel'
+      };
+    } else if (!line.startsWith('#') && meta) {
+      result.push({
+        id: 'm_' + result.length + '_' + Date.now(),
+        num: result.length + 1,
+        name: meta.name,
+        group: meta.group,
+        type: 'live',
+        url: line
+      });
+      meta = null;
+    }
+  }
+  return result;
+}
+
+async function connectXtream() {
+  const name = document.getElementById('inpProfileName').value.trim() || 'Portal Hesabım';
+  const base = document.getElementById('inpPortalUrl').value.trim().replace(/\/+$/, '');
+  const user = document.getElementById('inpPortalUser').value.trim();
+  const pass = document.getElementById('inpPortalPass').value.trim();
+  const status = document.getElementById('modalStatus');
+  if (!base || !user || !pass) { status.textContent = 'Lütfen tüm portal alanlarını doldurun.'; status.classList.remove('hidden'); return; }
+
+  status.textContent = 'Portala bağlanılıyor...';
+  status.classList.remove('hidden');
+  try {
+    const m3uUrl = `${base}/get.php?username=${encodeURIComponent(user)}&password=${encodeURIComponent(pass)}&type=m3u_plus&output=m3u8`;
+    const res = await fetch(m3uUrl);
+    const txt = await res.text();
+    const parsed = parseM3uText(txt);
+    if (!parsed.length) throw new Error('Kanal listesi boş döndü.');
+    const id = 'p_' + Date.now();
+    state.profiles.push({ id, name, type: 'xtream', channels: parsed });
+    state.activeProfileId = id;
+    saveProfiles();
+    renderProfileSelect();
+    loadActiveProfile();
+    closeModal();
+  } catch (err) {
+    status.textContent = 'Bağlantı hatası: Sunucu CORS engeli veya hatalı bilgi (' + err.message + ')';
+  }
+}
+
+async function connectM3uUrl() {
+  const name = document.getElementById('inpM3uName').value.trim() || 'M3U Listem';
+  const url = document.getElementById('inpM3uUrl').value.trim();
+  const status = document.getElementById('modalStatus');
+  if (!url) return;
+  status.textContent = 'M3U indiriliyor...';
+  status.classList.remove('hidden');
+  try {
+    const res = await fetch(url);
+    const txt = await res.text();
+    const parsed = parseM3uText(txt);
+    const id = 'p_' + Date.now();
+    state.profiles.push({ id, name, type: 'm3u', channels: parsed });
+    state.activeProfileId = id;
+    saveProfiles();
+    renderProfileSelect();
+    loadActiveProfile();
+    closeModal();
+  } catch (e) {
+    status.textContent = 'M3U yüklenemedi: ' + e.message;
+  }
+}
+
+function loadM3uFile(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const parsed = parseM3uText(reader.result);
+    if (!parsed.length) return;
+    const id = 'p_' + Date.now();
+    state.profiles.push({ id, name: file.name.replace(/\.[^.]+$/, ''), type: 'file', channels: parsed });
+    state.activeProfileId = id;
+    saveProfiles();
+    renderProfileSelect();
+    loadActiveProfile();
+    closeModal();
+  };
+  reader.readAsText(file);
+}
+
+init();
+</script>
+</body>
+</html>
